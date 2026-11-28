@@ -1,0 +1,8 @@
+# Build artifacts
+/bin/
+/data/
+web/node_modules/
+
+# Editor / OS noise
+.DS_Store
+*.swp
