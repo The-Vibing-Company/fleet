@@ -6,7 +6,7 @@ Run **Fleet** directly on your Home Assistant Raspberry Pi (`aarch64`) or x86 (`
 
 1. In Home Assistant, go to **Settings → Add-ons → Add-on Store**.
 2. Click the **⋮** menu (top right) → **Repositories**.
-3. Add `https://github.com/fedoragobrowse-design/fleet`.
+3. Add `https://github.com/The-Vibing-Company/fleet`.
 4. Find **Fleet Central Server**, click **Install**, and click **Start**.
 5. Click **Fleet** in your Home Assistant sidebar (or **Open Web UI**). Ingress signs you in automatically inside Home Assistant.
 

@@ -87,7 +87,7 @@ passwords) are encrypted with `data/master.key`; API keys are stored as SHA-256 
 **Requirements:** Go 1.26+, Node.js + npm (to build the UI).
 
 ```bash
-git clone https://github.com/fedoragobrowse-design/fleet.git
+git clone https://github.com/The-Vibing-Company/fleet.git
 cd fleet
 make build          # builds the web UI, then embeds it into the Go binaries
 ./bin/fleetd

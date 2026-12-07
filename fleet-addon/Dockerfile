@@ -2,7 +2,7 @@ ARG BUILD_FROM=ghcr.io/home-assistant/aarch64-base:3.21
 
 FROM golang:1.26-alpine AS builder
 ARG BUILD_ARCH=aarch64
-ARG FLEET_REPO=https://github.com/fedoragobrowse-design/fleet.git
+ARG FLEET_REPO=https://github.com/The-Vibing-Company/fleet.git
 ARG FLEET_REF=main
 
 COPY bins/ /tmp/prestaged/
