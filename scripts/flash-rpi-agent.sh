@@ -38,8 +38,8 @@ PI_MODEL="auto"
 WIFI_SSID=""
 WIFI_PASS=""
 WIFI_COUNTRY="US"
-SSH_USER="pi"
-SSH_PASS=""
+SSH_USER="admin"
+SSH_PASS="password"
 SSH_PUBKEY=""
 IMAGE_PATH=""
 HEADLESS=0
@@ -70,8 +70,8 @@ Optional:
   --wifi-ssid SSID      Pre-configure Wi-Fi SSID (NetworkManager; leave pass empty for open Wi-Fi)
   --wifi-pass PASS      Pre-configure Wi-Fi WPA-PSK password
   --wifi-country CODE   2-letter regulatory country code (default: US)
-  --ssh-user USER       Initial Raspberry Pi OS username (default: pi)
-  --ssh-pass PASS       Initial password (written hashed to bootfs/userconf.txt)
+  --ssh-user USER       Initial Raspberry Pi OS username (default: admin)
+  --ssh-pass PASS       Initial password (default: password; pass "" with --ssh-pubkey for key-only auth)
   --ssh-pubkey PATH     Path to SSH public key to authorize on first boot
   --headless            Auto-install Xvnc/openbox/xterm on first boot for monitorless desktop
   --pcie-gen3           Enable dtparam=pciex1_gen=3 under [pi5] in config.txt (Pi 5 NVMe)
@@ -153,7 +153,7 @@ if [ "$INTERACTIVE" -eq 1 ]; then
 
   read -r -p "SSH Username [${SSH_USER}]: " in_suser
   SSH_USER="${in_suser:-$SSH_USER}"
-  read -r -s -p "SSH Password (leave blank if using SSH public key): " in_spass
+  read -r -s -p "SSH Password (Enter for '${SSH_PASS}'): " in_spass
   echo ""
   SSH_PASS="${in_spass:-$SSH_PASS}"
   read -r -p "SSH Public Key Path (optional, e.g. ~/.ssh/id_ed25519.pub) [${SSH_PUBKEY}]: " in_skey
@@ -250,7 +250,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "    Fleet Server : ${SERVER_URL}"
   echo "    Node Name    : ${NODE_NAME}"
   echo "    Wi-Fi SSID   : ${WIFI_SSID:-<ethernet>} (country: ${WIFI_COUNTRY})"
-  echo "    SSH User     : ${SSH_USER} (pass=$([ -n "$SSH_PASS" ] && echo "set" || echo "none"), key=$([ -n "$SSH_PUBKEY" ] && echo "set" || echo "none"))"
+  echo "    SSH User     : ${SSH_USER} (pass=$([ -n "$SSH_PASS" ] && echo "set$([ "$SSH_PASS" = "password" ] && echo " [default: password]")" || echo "none"), key=$([ -n "$SSH_PUBKEY" ] && echo "set" || echo "none"))"
   echo "    Headless     : ${HEADLESS}"
   echo "    PCIe Gen 3   : ${PCIE_GEN3}"
   exit 0
@@ -555,7 +555,7 @@ echo "================================================================"
 echo "  Node Name    : ${NODE_NAME}"
 echo "  Target Model : ${PI_MODEL} (arm64)"
 echo "  Fleet Server : ${SERVER_URL}"
-echo "  SSH Enabled  : yes (user: ${SSH_USER})"
+echo "  SSH Enabled  : yes (user: ${SSH_USER}$([ "$SSH_PASS" = "password" ] && echo ", default pass: password — change after login!"))"
 echo "  Wi-Fi        : $([ -n "$WIFI_SSID" ] && echo "${WIFI_SSID} (${WIFI_COUNTRY})" || echo "Ethernet / DHCP")"
 echo "  Headless VNC : $([ "$HEADLESS" -eq 1 ] && echo "auto-install on first boot" || echo "off (pass --headless to enable)")"
 echo "  Pi 5 PCIe G3 : $([ "$PCIE_GEN3" -eq 1 ] && echo "enabled" || echo "default")"
