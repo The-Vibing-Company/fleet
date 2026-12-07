@@ -1,6 +1,8 @@
 # Build artifacts
 /bin/
 /data/
+/fleet-addon/bins/*
+!/fleet-addon/bins/.gitkeep
 web/node_modules/
 
 # Editor / OS noise

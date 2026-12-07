@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -46,6 +49,8 @@ type Server struct {
 	MasterKey []byte
 	DataDir   string
 	WebFS     fs.FS
+	PublicURL string
+	HAAddon   bool
 }
 
 // Router builds the complete stdlib HTTP ServeMux.
@@ -60,10 +65,11 @@ func (s *Server) Router() http.Handler {
 		return mw(fn)
 	}
 
-	// Health & Self-hosted one-liner agent installers
+	// Health, session discovery & Self-hosted one-liner agent installers
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "time": time.Now().UTC()})
 	})
+	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /downloads/{filename}", s.handleDownloadBinary)
 	mux.HandleFunc("GET /install-agent.sh", s.handleInstallAgentSH)
 	mux.HandleFunc("GET /install-agent.ps1", s.handleInstallAgentPS1)
@@ -125,6 +131,22 @@ func (s *Server) Router() http.Handler {
 	return mux
 }
 
+func sanitizeIngressBase(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	// Keep path clean and strictly relative-rooted.
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = path.Clean(p)
+	if p == "/" {
+		return "/"
+	}
+	return strings.TrimRight(p, "/") + "/"
+}
+
 func (s *Server) handleSPA() http.Handler {
 	fileServer := http.FileServer(http.FS(s.WebFS))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -136,16 +158,146 @@ func (s *Server) handleSPA() http.Handler {
 		if clean == "" || clean == "." {
 			clean = "index.html"
 		}
-		if f, err := s.WebFS.Open(clean); err == nil {
-			_ = f.Close()
-			fileServer.ServeHTTP(w, r)
+		serveIndex := clean == "index.html"
+		if !serveIndex {
+			if f, err := s.WebFS.Open(clean); err == nil {
+				_ = f.Close()
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+			serveIndex = true
+		}
+		if serveIndex {
+			ingressBase := sanitizeIngressBase(r.Header.Get("X-Ingress-Path"))
+			if ingressBase != "" {
+				if raw, err := fs.ReadFile(s.WebFS, "index.html"); err == nil {
+					metaTag := fmt.Sprintf(`    <meta name="fleet-base" content="%s" />`+"\n  </head>", html.EscapeString(ingressBase))
+					body := strings.Replace(string(raw), "</head>", metaTag, 1)
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					w.Header().Set("Cache-Control", "no-store")
+					_, _ = io.WriteString(w, body)
+					return
+				}
+			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/"
+			fileServer.ServeHTTP(w, r2)
+		}
+	})
+}
+
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	authenticated := false
+	via := "none"
+	scope := ""
+
+	if k := auth.KeyFromContext(r.Context()); k != nil {
+		authenticated = true
+		scope = k.Scope
+		if auth.IsIngress(r.Context()) {
+			via = "ingress"
+		} else {
+			via = "token"
+		}
+	} else if tok := auth.ExtractToken(r); tok != "" && s.Store != nil {
+		if k, err := s.Store.LookupAPIKeyByHash(auth.HashToken(tok)); err == nil {
+			authenticated = true
+			via = "token"
+			scope = k.Scope
+		}
+	}
+
+	haAddon := s.HAAddon || auth.IsIngress(r.Context())
+	suggested := s.suggestedServerURLs(r, haAddon)
+	downloads := s.listAgentDownloads()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"authenticated":   authenticated,
+		"via":             via,
+		"scope":           scope,
+		"ha_addon":        haAddon,
+		"public_url":      s.PublicURL,
+		"suggested_urls":  suggested,
+		"agent_downloads": downloads,
+	})
+}
+
+func (s *Server) suggestedServerURLs(r *http.Request, haAddon bool) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(u string) {
+		u = strings.TrimRight(strings.TrimSpace(u), "/")
+		if u == "" || seen[u] {
 			return
 		}
-		// Fallback to index.html for SPA routes
-		r2 := r.Clone(r.Context())
-		r2.URL.Path = "/"
-		fileServer.ServeHTTP(w, r2)
-	})
+		seen[u] = true
+		out = append(out, u)
+	}
+
+	if s.PublicURL != "" {
+		add(s.PublicURL)
+	}
+	if haAddon {
+		add("http://homeassistant.local:8080")
+	}
+
+	// Determine port from Host header or default 8080 when running under Ingress.
+	port := "8080"
+	if _, p, err := net.SplitHostPort(r.Host); err == nil && p != "" && !auth.IsIngress(r.Context()) {
+		port = p
+	}
+	if !auth.IsIngress(r.Context()) && r.Host != "" {
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		add(scheme + "://" + r.Host)
+	}
+
+	if ifaces, err := net.Interfaces(); err == nil {
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addrs, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, addr := range addrs {
+				var ip net.IP
+				switch v := addr.(type) {
+				case *net.IPNet:
+					ip = v.IP
+				case *net.IPAddr:
+					ip = v.IP
+				}
+				ip4 := ip.To4()
+				if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+					continue
+				}
+				add(fmt.Sprintf("http://%s:%s", ip4.String(), port))
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) listAgentDownloads() []string {
+	if s.DataDir == "" {
+		return []string{}
+	}
+	entries, err := os.ReadDir(filepath.Join(s.DataDir, "downloads"))
+	if err != nil {
+		return []string{}
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {

@@ -97,11 +97,14 @@ func main() {
 		MasterKey: masterKey,
 		DataDir:   cfg.DataDir,
 		WebFS:     web.DistFS(),
+		PublicURL: cfg.PublicURL,
+		HAAddon:   cfg.IngressAddr != "",
 	}
 
+	router := srv.Router()
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           srv.Router(),
+		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -112,9 +115,27 @@ func main() {
 		}
 	}()
 
+	var ingressSrv *http.Server
+	if cfg.IngressAddr != "" {
+		ingressSrv = &http.Server{
+			Addr:              cfg.IngressAddr,
+			Handler:           auth.IngressMiddleware(cfg.IngressTrustedIP)(router),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			log.Printf("fleetd ingress listening on http://%s (trusted_ip=%s)", cfg.IngressAddr, cfg.IngressTrustedIP)
+			if err := ingressSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Fatalf("ingress http server: %v", err)
+			}
+		}()
+	}
+
 	<-ctx.Done()
 	log.Println("fleetd shutting down...")
 	shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shCtx)
+	if ingressSrv != nil {
+		_ = ingressSrv.Shutdown(shCtx)
+	}
 }

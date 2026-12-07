@@ -77,3 +77,47 @@ func TestAuthMiddlewareAndOrigin(t *testing.T) {
 		t.Fatalf("expected 403 for evil origin, got %d", rec.Code)
 	}
 }
+
+func TestIngressMiddleware(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+
+	mw := &Middleware{Store: s}
+	protected := IngressMiddleware("172.30.32.2")(mw.Authenticate(ScopeAdmin)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k := KeyFromContext(r.Context())
+		if k == nil || k.Scope != ScopeAdmin || !IsIngress(r.Context()) {
+			t.Fatalf("expected ingress admin context, got key=%v ingress=%v", k, IsIngress(r.Context()))
+		}
+		w.WriteHeader(http.StatusOK)
+	})))
+
+	// Trusted HA Supervisor proxy IP
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+	req.RemoteAddr = "172.30.32.2:54321"
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for trusted ingress proxy, got %d", rec.Code)
+	}
+
+	// Loopback allowed
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for loopback ingress, got %d", rec.Code)
+	}
+
+	// Untrusted LAN IP rejected
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+	req.RemoteAddr = "192.168.1.99:44444"
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted IP, got %d", rec.Code)
+	}
+}

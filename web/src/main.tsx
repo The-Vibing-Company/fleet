@@ -1,5 +1,5 @@
-import { render } from 'preact';
+import { render } from '@solidjs/web';
 import './styles.css';
 import { App } from './App';
 
-render(<App />, document.getElementById('app')!);
+render(() => <App />, document.getElementById('app')!);

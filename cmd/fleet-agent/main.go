@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -447,18 +449,111 @@ func handleRPC(c net.Conn, method string, rawParams json.RawMessage, cfg agentCo
 	case "system_info":
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
-		writeResp(c, true, "", map[string]any{
-			"os":        runtime.GOOS,
-			"arch":      runtime.GOARCH,
-			"num_cpu":   runtime.NumCPU(),
-			"alloc_kb":  ms.Alloc / 1024,
-			"ssh_port":  cfg.SSHPort,
-			"vnc_port":  cfg.VNCPort,
-		})
+		info := map[string]any{
+			"os":       runtime.GOOS,
+			"arch":     runtime.GOARCH,
+			"num_cpu":  runtime.NumCPU(),
+			"alloc_kb": ms.Alloc / 1024,
+			"ssh_port": cfg.SSHPort,
+			"vnc_port": cfg.VNCPort,
+		}
+		enrichSystemInfo(info)
+		writeResp(c, true, "", info)
 
 	default:
 		writeResp(c, false, fmt.Sprintf("unknown rpc method %q", method), nil)
 	}
+}
+
+func enrichSystemInfo(info map[string]any) {
+	if ip := primaryLANIP(); ip != "" {
+		info["ip"] = ip
+	}
+	if runtime.GOOS == "linux" {
+		if raw, err := os.ReadFile("/proc/device-tree/model"); err == nil {
+			if model := strings.TrimSpace(strings.ReplaceAll(string(raw), "\x00", "")); model != "" {
+				info["model"] = model
+			}
+		}
+		if raw, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
+			if milli, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil {
+				info["cpu_temp_c"] = math.Round((milli/1000.0)*10) / 10
+			}
+		}
+		if raw, err := os.ReadFile("/proc/uptime"); err == nil {
+			if fields := strings.Fields(string(raw)); len(fields) > 0 {
+				if secs, err := strconv.ParseFloat(fields[0], 64); err == nil {
+					info["uptime_sec"] = int64(secs)
+				}
+			}
+		}
+		if raw, err := os.ReadFile("/proc/loadavg"); err == nil {
+			if fields := strings.Fields(string(raw)); len(fields) > 0 {
+				if l1, err := strconv.ParseFloat(fields[0], 64); err == nil {
+					info["load_1m"] = l1
+				}
+			}
+		}
+		if raw, err := os.ReadFile("/proc/meminfo"); err == nil {
+			var totalKB, availKB int64
+			for _, line := range strings.Split(string(raw), "\n") {
+				if strings.HasPrefix(line, "MemTotal:") {
+					totalKB = parseMeminfoKB(line)
+				} else if strings.HasPrefix(line, "MemAvailable:") {
+					availKB = parseMeminfoKB(line)
+				}
+			}
+			if totalKB > 0 {
+				info["mem_total_mb"] = totalKB / 1024
+			}
+			if availKB > 0 {
+				info["mem_avail_mb"] = availKB / 1024
+			}
+		}
+		_, hasXvnc := exec.LookPath("Xvnc")
+		_, hasXvfb := exec.LookPath("Xvfb")
+		_, hasX11vnc := exec.LookPath("x11vnc")
+		info["headless_ready"] = hasXvnc == nil || (hasXvfb == nil && hasX11vnc == nil)
+	}
+}
+
+func parseMeminfoKB(line string) int64 {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return 0
+	}
+	v, _ := strconv.ParseInt(fields[1], 10, 64)
+	return v
+}
+
+func primaryLANIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			ip4 := ip.To4()
+			if ip4 != nil && !ip4.IsLoopback() && !ip4.IsLinkLocalUnicast() {
+				return ip4.String()
+			}
+		}
+	}
+	return ""
 }
 
 func truncateStr(s string, max int) string {

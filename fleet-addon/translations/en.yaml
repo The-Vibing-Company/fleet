@@ -1,0 +1,10 @@
+configuration:
+  public_url:
+    name: Public Server URL
+    description: "Optional URL that remote computers, Raspberry Pis, and microcontrollers use to reach Fleet (for example, http://homeassistant.local:8080 or http://192.168.1.50:8080)."
+  bootstrap_token:
+    name: Bootstrap Admin Token
+    description: "Optional custom initial admin API token on first boot. Leave empty to auto-generate and save one in /data/admin.token."
+  allowed_origins:
+    name: Allowed MCP Origins
+    description: "Comma-separated Origin URLs allowed to call /mcp from browsers (localhost is always allowed)."

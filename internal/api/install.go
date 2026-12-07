@@ -47,7 +47,10 @@ func psSingleQuote(s string) string {
 }
 
 func (s *Server) handleInstallAgentSH(w http.ResponseWriter, r *http.Request) {
-	baseURL := requestBaseURL(r)
+	baseURL := strings.TrimRight(strings.TrimSpace(r.URL.Query().Get("server")), "/")
+	if baseURL == "" {
+		baseURL = requestBaseURL(r)
+	}
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	headless := r.URL.Query().Get("headless") == "1" || strings.EqualFold(r.URL.Query().Get("headless"), "true")
@@ -144,6 +147,7 @@ if [ "$OS" = "linux" ] && command -v systemctl >/dev/null 2>&1 && systemctl list
 Description=Fleet Remote Machine Daemon
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=${ENV_FILE}
@@ -165,6 +169,7 @@ EOF
 [Unit]
 Description=Fleet Remote Machine Daemon
 After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=${ENV_FILE}
@@ -217,7 +222,10 @@ echo "Started fleet-agent in background (log: ${CONF_DIR}/agent.log)"
 }
 
 func (s *Server) handleInstallAgentPS1(w http.ResponseWriter, r *http.Request) {
-	baseURL := requestBaseURL(r)
+	baseURL := strings.TrimRight(strings.TrimSpace(r.URL.Query().Get("server")), "/")
+	if baseURL == "" {
+		baseURL = requestBaseURL(r)
+	}
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 

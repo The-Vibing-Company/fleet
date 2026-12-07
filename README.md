@@ -57,7 +57,7 @@ An MCU connects with a token, sends a `hello` describing its **actions**, **stre
 ```mermaid
 flowchart LR
     subgraph Clients
-        UI["Web UI<br/>(embedded Preact)"]
+        UI["Web UI<br/>(embedded Solid 2.0)"]
         AI["AI agent<br/>(MCP client)"]
         API["REST / WebSocket<br/>clients"]
     end
@@ -244,7 +244,7 @@ internal/
   sshclient/    SSH + SFTP execution
   store/        SQLite models and secret encryption
   tunnel/       agent WebSocket + yamux transport
-web/            Preact + Vite UI (embedded via web/embed.go)
+web/            Solid 2.0 + Vite UI (embedded via web/embed.go)
 mcu/            MicroPython SDK + examples, ESP32 Arduino firmware
 scripts/        one-script server/agent installers
 ```
@@ -260,4 +260,4 @@ scripts/        one-script server/agent installers
 
 ---
 
-Built with Go, SQLite (pure Go), WebSocket + yamux, gorilla/websocket, pkg/sftp, and a Preact/Vite UI.
+Built with Go, SQLite (pure Go), WebSocket + yamux, gorilla/websocket, pkg/sftp, and a Solid 2.0 / Vite UI.

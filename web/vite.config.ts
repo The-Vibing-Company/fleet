@@ -1,13 +1,9 @@
 import { defineConfig } from 'vite';
-import preact from '@preact/preset-vite';
+import solid from '@solidjs/vite-plugin';
 
 export default defineConfig({
-  plugins: [preact()],
-  optimizeDeps: {
-    esbuildOptions: {
-      target: 'esnext',
-    },
-  },
+  base: './',
+  plugins: [solid()],
   build: {
     outDir: 'dist',
     emptyOutDir: true,

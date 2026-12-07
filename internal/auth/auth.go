@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,11 +23,46 @@ const (
 )
 
 type ctxKey struct{}
+type ingressCtxKey struct{}
 
 // KeyFromContext retrieves the authenticated APIKey from context.
 func KeyFromContext(ctx context.Context) *store.APIKey {
 	k, _ := ctx.Value(ctxKey{}).(*store.APIKey)
 	return k
+}
+
+// IsIngress reports whether the request arrived via trusted Home Assistant Ingress.
+func IsIngress(ctx context.Context) bool {
+	v, _ := ctx.Value(ingressCtxKey{}).(bool)
+	return v
+}
+
+// IngressMiddleware trusts requests from the Home Assistant Supervisor Ingress proxy
+// (or loopback) and injects a synthetic admin session context.
+func IngressMiddleware(trustedIP string) func(http.Handler) http.Handler {
+	trustedIP = strings.TrimSpace(trustedIP)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := r.RemoteAddr
+			if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+				ip = host
+			}
+			parsed := net.ParseIP(ip)
+			isLoopback := parsed != nil && parsed.IsLoopback()
+			if !isLoopback && (trustedIP == "" || ip != trustedIP) {
+				writeJSONError(w, http.StatusForbidden, "ingress proxy ip not trusted")
+				return
+			}
+			ctx := context.WithValue(r.Context(), ctxKey{}, &store.APIKey{
+				ID:     "ha-ingress",
+				Name:   "Home Assistant Ingress",
+				Prefix: "ha_ingress",
+				Scope:  ScopeAdmin,
+			})
+			ctx = context.WithValue(ctx, ingressCtxKey{}, true)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 // HashToken returns the SHA-256 hex digest of a raw token.
@@ -85,6 +121,14 @@ func (m *Middleware) Authenticate(scopes ...string) func(http.Handler) http.Hand
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if k := KeyFromContext(r.Context()); k != nil {
+				if len(allowed) > 0 && !allowed[k.Scope] {
+					writeJSONError(w, http.StatusForbidden, "insufficient token scope")
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
 			token := ExtractToken(r)
 			if token == "" {
 				writeJSONError(w, http.StatusUnauthorized, "missing bearer token")
