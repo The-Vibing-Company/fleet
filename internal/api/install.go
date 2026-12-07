@@ -123,7 +123,7 @@ if [ "$HEADLESS" -eq 1 ] && [ "$OS" = "linux" ]; then
     SUDO="sudo"
   fi
   if command -v apt-get >/dev/null 2>&1; then
-    $SUDO apt-get update -qq && $SUDO apt-get install -y -qq tigervnc-standalone-server openbox xterm || $SUDO apt-get install -y -qq xvfb x11vnc openbox xterm || true
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq && ($SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tigervnc-standalone-server xfce4 dbus-x11 openbox xterm || $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb x11vnc xfce4 dbus-x11 openbox xterm || $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tigervnc-standalone-server openbox xterm || true)
   elif command -v pacman >/dev/null 2>&1; then
     $SUDO pacman -Sy --noconfirm tigervnc openbox xterm || true
   elif command -v dnf >/dev/null 2>&1; then

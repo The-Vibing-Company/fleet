@@ -40,6 +40,7 @@ WIFI_PASS=""
 WIFI_COUNTRY="US"
 SSH_USER="admin"
 SSH_PASS="password"
+SSH_PASS_SET=0
 SSH_PUBKEY=""
 IMAGE_PATH=""
 HEADLESS=0
@@ -48,8 +49,24 @@ INTERACTIVE=0
 AUTO_YES=0
 DRY_RUN=0
 
+REAL_USER="${SUDO_USER:-${USER:-}}"
+if [ -n "$REAL_USER" ] && command -v getent >/dev/null 2>&1; then
+  REAL_HOME="$(getent passwd "$REAL_USER" 2>/dev/null | cut -d: -f6 || true)"
+else
+  REAL_HOME="$HOME"
+fi
+REAL_HOME="${REAL_HOME:-$HOME}"
+
+expand_path() {
+  case "$1" in
+    "~"/*) printf '%s/%s\n' "$REAL_HOME" "${1#~/}" ;;
+    "~")   printf '%s\n' "$REAL_HOME" ;;
+    *)     printf '%s\n' "$1" ;;
+  esac
+}
+
 RASPIOS_URL="https://downloads.raspberrypi.com/raspios_lite_arm64_latest"
-CACHE_DIR="${HOME}/.cache/fleet"
+CACHE_DIR="${REAL_HOME}/.cache/fleet"
 
 usage() {
   cat <<EOF
@@ -71,9 +88,9 @@ Optional:
   --wifi-pass PASS      Pre-configure Wi-Fi WPA-PSK password
   --wifi-country CODE   2-letter regulatory country code (default: US)
   --ssh-user USER       Initial Raspberry Pi OS username (default: admin)
-  --ssh-pass PASS       Initial password (default: password; pass "" with --ssh-pubkey for key-only auth)
-  --ssh-pubkey PATH     Path to SSH public key to authorize on first boot
-  --headless            Auto-install Xvnc/openbox/xterm on first boot for monitorless desktop
+  --ssh-pass PASS       Initial password (default: password; auto-disabled when --ssh-pubkey is set unless specified)
+  --ssh-pubkey PATH     Path to SSH public key to authorize on first boot (enables key-only SSH)
+  --headless            Auto-install Xvnc + XFCE desktop (Openbox backup) on first boot
   --pcie-gen3           Enable dtparam=pciex1_gen=3 under [pi5] in config.txt (Pi 5 NVMe)
   --image PATH          Use a local .img or .img.xz instead of downloading RPi OS Lite arm64
   --interactive         Run guided interactive setup wizard
@@ -97,8 +114,8 @@ while [ $# -gt 0 ]; do
     --wifi-pass) WIFI_PASS="$2"; shift 2 ;;
     --wifi-country) WIFI_COUNTRY="$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')"; shift 2 ;;
     --ssh-user) SSH_USER="$2"; shift 2 ;;
-    --ssh-pass) SSH_PASS="$2"; shift 2 ;;
-    --ssh-pubkey) SSH_PUBKEY="$2"; shift 2 ;;
+    --ssh-pass) SSH_PASS="$2"; SSH_PASS_SET=1; shift 2 ;;
+    --ssh-pubkey) SSH_PUBKEY="$(expand_path "$2")"; shift 2 ;;
     --image) IMAGE_PATH="$2"; shift 2 ;;
     --headless) HEADLESS=1; shift ;;
     --pcie-gen3) PCIE_GEN3=1; shift ;;
@@ -153,13 +170,41 @@ if [ "$INTERACTIVE" -eq 1 ]; then
 
   read -r -p "SSH Username [${SSH_USER}]: " in_suser
   SSH_USER="${in_suser:-$SSH_USER}"
-  read -r -s -p "SSH Password (Enter for '${SSH_PASS}'): " in_spass
-  echo ""
-  SSH_PASS="${in_spass:-$SSH_PASS}"
-  read -r -p "SSH Public Key Path (optional, e.g. ~/.ssh/id_ed25519.pub) [${SSH_PUBKEY}]: " in_skey
-  SSH_PUBKEY="${in_skey:-$SSH_PUBKEY}"
 
-  read -r -p "Install Headless Desktop (Xvnc + openbox) on first boot? [y/N]: " in_hl
+  default_pubkey="$SSH_PUBKEY"
+  if [ -z "$default_pubkey" ]; then
+    for cand in "${REAL_HOME}/.ssh/id_ed25519.pub" "${REAL_HOME}/.ssh/id_rsa.pub"; do
+      if [ -f "$cand" ]; then
+        default_pubkey="$cand"
+        break
+      fi
+    done
+  fi
+  read -r -p "SSH Public Key Path (recommended for key-only SSH) [${default_pubkey:-none}]: " in_skey
+  if [ -n "$in_skey" ]; then
+    if [ "$in_skey" = "none" ]; then
+      SSH_PUBKEY=""
+    else
+      SSH_PUBKEY="$(expand_path "$in_skey")"
+    fi
+  else
+    SSH_PUBKEY="$default_pubkey"
+  fi
+
+  if [ -n "$SSH_PUBKEY" ]; then
+    [ "$SSH_PASS_SET" -eq 0 ] && SSH_PASS=""
+    read -r -s -p "Optional fallback SSH password (leave blank for key-only SSH): " in_spass
+    echo ""
+    if [ -n "$in_spass" ]; then
+      SSH_PASS="$in_spass"
+    fi
+  else
+    read -r -s -p "SSH Password (Enter for '${SSH_PASS}'): " in_spass
+    echo ""
+    SSH_PASS="${in_spass:-$SSH_PASS}"
+  fi
+
+  read -r -p "Install Headless Desktop (Xvnc + XFCE, Openbox backup) on first boot? [y/N]: " in_hl
   case "${in_hl:-n}" in [yY]*) HEADLESS=1 ;; esac
 
   if [ "$PI_MODEL" = "pi5" ] || [ "$PI_MODEL" = "auto" ]; then
@@ -171,6 +216,17 @@ if [ "$INTERACTIVE" -eq 1 ]; then
   echo "Equivalent command:"
   echo "  sudo $0 --device ${DEVICE} --server ${SERVER_URL} --token <TOKEN> --name ${NODE_NAME} --model ${PI_MODEL}$([ -n "$WIFI_SSID" ] && echo " --wifi-ssid \"${WIFI_SSID}\" --wifi-country ${WIFI_COUNTRY}")$([ "$HEADLESS" -eq 1 ] && echo " --headless")$([ "$PCIE_GEN3" -eq 1 ] && echo " --pcie-gen3")"
   echo ""
+fi
+
+if [ -n "$SSH_PUBKEY" ]; then
+  SSH_PUBKEY="$(expand_path "$SSH_PUBKEY")"
+  if [ ! -f "$SSH_PUBKEY" ]; then
+    echo "Error: SSH public key file not found: ${SSH_PUBKEY}" >&2
+    exit 1
+  fi
+  if [ "$SSH_PASS_SET" -eq 0 ]; then
+    SSH_PASS=""
+  fi
 fi
 
 if [ -z "$SERVER_URL" ] || [ -z "$FLEET_TOKEN" ]; then
@@ -250,7 +306,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "    Fleet Server : ${SERVER_URL}"
   echo "    Node Name    : ${NODE_NAME}"
   echo "    Wi-Fi SSID   : ${WIFI_SSID:-<ethernet>} (country: ${WIFI_COUNTRY})"
-  echo "    SSH User     : ${SSH_USER} (pass=$([ -n "$SSH_PASS" ] && echo "set$([ "$SSH_PASS" = "password" ] && echo " [default: password]")" || echo "none"), key=$([ -n "$SSH_PUBKEY" ] && echo "set" || echo "none"))"
+  echo "    SSH User     : ${SSH_USER} (pass=$([ -n "$SSH_PASS" ] && echo "set$([ "$SSH_PASS" = "password" ] && echo " [default: password]")" || echo "disabled (key-only)"), key=$([ -n "$SSH_PUBKEY" ] && echo "set (${SSH_PUBKEY})" || echo "none"))"
   echo "    Headless     : ${HEADLESS}"
   echo "    PCIe Gen 3   : ${PCIE_GEN3}"
   exit 0
@@ -429,9 +485,15 @@ if [ -n "$SSH_PASS" ]; then
     echo "Warning: neither openssl nor python3 available; skipping userconf.txt generation." >&2
   fi
 elif [ -n "$SSH_PUBKEY" ]; then
-  # Pre-create user with locked password so Raspberry Pi OS Bookworm/Trixie does not pause on first-boot wizard
+  # Pre-create user with locked password and disable SSH password auth (key-only SSH)
   printf '%s:*\n' "$SSH_USER" > "${BOOT_MNT}/userconf.txt"
-  echo "    Configured userconf.txt for user '${SSH_USER}' (SSH key-only auth)."
+  mkdir -p "${ROOT_MNT}/etc/ssh/sshd_config.d"
+  cat > "${ROOT_MNT}/etc/ssh/sshd_config.d/99-fleet-keyonly.conf" <<'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+EOF
+  echo "    Configured userconf.txt & sshd for user '${SSH_USER}' (key-only SSH, passwords disabled)."
 else
   echo "    Note: neither --ssh-pass nor --ssh-pubkey set; fleet-agent still connects automatically."
 fi
@@ -529,7 +591,7 @@ if [ "$PCIE_GEN3" -eq 1 ] && [ -f "${BOOT_MNT}/config.txt" ]; then
 fi
 
 if [ "$HEADLESS" -eq 1 ]; then
-  echo "==> Adding first-boot headless virtual display installer (Xvnc + openbox + xterm)..."
+  echo "==> Adding first-boot headless virtual display installer (Xvnc + XFCE, Openbox backup)..."
   cat > "${ROOT_MNT}/etc/systemd/system/fleet-headless-setup.service" <<'EOF'
 [Unit]
 Description=Fleet First-Boot Headless Desktop Setup
@@ -539,7 +601,7 @@ ConditionPathExists=!/var/lib/fleet/.headless-installed
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'mkdir -p /var/lib/fleet && apt-get update -qq && (apt-get install -y -qq tigervnc-standalone-server openbox xterm || apt-get install -y -qq xvfb x11vnc openbox xterm) && touch /var/lib/fleet/.headless-installed'
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/fleet && DEBIAN_FRONTEND=noninteractive apt-get update -qq && (DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tigervnc-standalone-server xfce4 dbus-x11 openbox xterm || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb x11vnc xfce4 dbus-x11 openbox xterm || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tigervnc-standalone-server openbox xterm) && touch /var/lib/fleet/.headless-installed'
 
 [Install]
 WantedBy=multi-user.target
@@ -555,9 +617,9 @@ echo "================================================================"
 echo "  Node Name    : ${NODE_NAME}"
 echo "  Target Model : ${PI_MODEL} (arm64)"
 echo "  Fleet Server : ${SERVER_URL}"
-echo "  SSH Enabled  : yes (user: ${SSH_USER}$([ "$SSH_PASS" = "password" ] && echo ", default pass: password — change after login!"))"
+echo "  SSH Enabled  : yes (user: ${SSH_USER}$([ -n "$SSH_PASS" ] && ([ "$SSH_PASS" = "password" ] && echo ", default pass: password — change after login!" || echo ", password auth") || echo ", key-only auth — passwords disabled"))"
 echo "  Wi-Fi        : $([ -n "$WIFI_SSID" ] && echo "${WIFI_SSID} (${WIFI_COUNTRY})" || echo "Ethernet / DHCP")"
-echo "  Headless VNC : $([ "$HEADLESS" -eq 1 ] && echo "auto-install on first boot" || echo "off (pass --headless to enable)")"
+echo "  Headless VNC : $([ "$HEADLESS" -eq 1 ] && echo "auto-install XFCE (Openbox backup) on first boot" || echo "off (pass --headless to enable)")"
 echo "  Pi 5 PCIe G3 : $([ "$PCIE_GEN3" -eq 1 ] && echo "enabled" || echo "default")"
 echo ""
 echo "  Insert the drive into your Raspberry Pi 4 or Pi 5 and power on."

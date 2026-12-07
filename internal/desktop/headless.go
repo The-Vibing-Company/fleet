@@ -87,6 +87,7 @@ func EnsureHeadlessLocal(width, height, vncPort int) (HeadlessInfo, error) {
 // BuildEnsureHeadlessScript returns a POSIX sh script that starts Xvnc (or Xvfb+x11vnc) on :99 bound to 127.0.0.1.
 func BuildEnsureHeadlessScript(width, height, vncPort int) string {
 	return fmt.Sprintf(`set -e
+export HOME="${HOME:-/root}"
 W=%d
 H=%d
 PORT=%d
@@ -98,12 +99,30 @@ if command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ":${PORT} "; then
 fi
 
 start_wm() {
+  if command -v startxfce4 >/dev/null 2>&1 || command -v xfce4-session >/dev/null 2>&1; then
+    local xfce_cmd="xfce4-session"
+    command -v startxfce4 >/dev/null 2>&1 && xfce_cmd="startxfce4"
+    if command -v dbus-run-session >/dev/null 2>&1; then
+      DISPLAY="$DISP" nohup dbus-run-session -- "$xfce_cmd" >/tmp/fleet-wm.log 2>&1 </dev/null &
+    else
+      DISPLAY="$DISP" nohup "$xfce_cmd" >/tmp/fleet-wm.log 2>&1 </dev/null &
+    fi
+    return
+  fi
+  if command -v startlxde >/dev/null 2>&1 || command -v lxsession >/dev/null 2>&1; then
+    local lx_cmd="lxsession"
+    command -v startlxde >/dev/null 2>&1 && lx_cmd="startlxde"
+    if command -v dbus-run-session >/dev/null 2>&1; then
+      DISPLAY="$DISP" nohup dbus-run-session -- "$lx_cmd" >/tmp/fleet-wm.log 2>&1 </dev/null &
+    else
+      DISPLAY="$DISP" nohup "$lx_cmd" >/tmp/fleet-wm.log 2>&1 </dev/null &
+    fi
+    return
+  fi
   if command -v openbox >/dev/null 2>&1; then
     DISPLAY="$DISP" nohup openbox >/tmp/fleet-wm.log 2>&1 </dev/null &
   elif command -v fluxbox >/dev/null 2>&1; then
     DISPLAY="$DISP" nohup fluxbox >/tmp/fleet-wm.log 2>&1 </dev/null &
-  elif command -v xfce4-session >/dev/null 2>&1; then
-    DISPLAY="$DISP" nohup xfce4-session >/tmp/fleet-wm.log 2>&1 </dev/null &
   fi
   if command -v xterm >/dev/null 2>&1; then
     DISPLAY="$DISP" nohup xterm >/tmp/fleet-xterm.log 2>&1 </dev/null &
